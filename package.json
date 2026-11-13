@@ -14,7 +14,7 @@
     "lint": "eslint \"{apps,libs}/**/*.ts\"",
     "format": "prettier --write \"{apps,libs}/**/*.ts\"",
     "typecheck": "tsc --noEmit -p apps/api/tsconfig.app.json && tsc --noEmit -p apps/worker/tsconfig.app.json",
-    "test": "tsx --test apps/worker/src/ingestion/document-extractors.spec.ts libs/integrations/embeddings/embedding.validation.spec.ts libs/integrations/llm/ollama-llm.provider.spec.ts libs/modules/retrieval/reciprocal-rank-fusion.spec.ts libs/modules/retrieval/retrieval.service.spec.ts libs/modules/rag/rag-citations.spec.ts libs/modules/rag/rag.service.spec.ts tests/evaluation/hybrid-search.eval.ts",
+    "test": "tsx --test apps/worker/src/ingestion/document-extractors.spec.ts libs/integrations/embeddings/embedding.validation.spec.ts libs/integrations/llm/ollama-llm.provider.spec.ts libs/modules/conversations/conversations.service.spec.ts libs/modules/retrieval/reciprocal-rank-fusion.spec.ts libs/modules/retrieval/retrieval.service.spec.ts libs/modules/rag/rag-citations.spec.ts libs/modules/rag/rag.service.spec.ts tests/evaluation/hybrid-search.eval.ts",
     "eval:retrieval": "tsx --test tests/evaluation/hybrid-search.eval.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

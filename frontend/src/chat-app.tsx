@@ -27,12 +27,21 @@ type ChatMessage = {
   content: string;
   createdAt: string;
   citations: Citation[];
+  feedback?: 'LIKE' | 'DISLIKE' | null;
 };
 
 type DocumentOption = {
   id: string;
   title: string;
   status: string;
+};
+
+type ConversationSearchResult = {
+  messageId: string;
+  role: 'USER' | 'ASSISTANT';
+  content: string;
+  createdAt: string;
+  conversation: Conversation;
 };
 
 type Props = {
@@ -63,17 +72,38 @@ export default function ChatApp({ session, onAccessToken }: Props) {
   const [documents, setDocuments] = useState<DocumentOption[]>([]);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<
+    ConversationSearchResult[] | null
+  >(null);
+  const [jumpTarget, setJumpTarget] = useState<ConversationSearchResult | null>(
+    null,
+  );
+  const [searching, setSearching] = useState(false);
+  const [feedbackSavingId, setFeedbackSavingId] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const selected = conversations.find((item) => item.id === selectedId) ?? null;
   const completedDocuments = documents.filter(
     (document) => document.status === 'COMPLETED',
   );
+  const isLanding =
+    !loadingList &&
+    !loadingMessages &&
+    conversations.length === 0 &&
+    messages.length === 0;
+  const suggestedQuestions = [
+    'Summarize the key points in my documents',
+    'What skills and experience are listed in my CV?',
+    'Find the main policies in my documents',
+  ];
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await authenticatedFetch(
@@ -90,6 +120,92 @@ export default function ChatApp({ session, onAccessToken }: Props) {
     }
     if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
+  }
+
+  async function searchConversations(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (!query || searching) return;
+    setSearching(true);
+    setError('');
+    try {
+      const params = new URLSearchParams({ query });
+      const result = await request<{ results: ConversationSearchResult[] }>(
+        `/conversations/search?${params.toString()}`,
+      );
+      setSearchResults(result.results);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not search conversation history.',
+      );
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function saveFeedback(message: ChatMessage, value: 'LIKE' | 'DISLIKE') {
+    if (!selectedId || feedbackSavingId) return;
+    setFeedbackSavingId(message.id);
+    setError('');
+    try {
+      const result = await request<{ feedback: 'LIKE' | 'DISLIKE' }>(
+        `/conversations/${selectedId}/messages/${message.id}/feedback`,
+        { method: 'PATCH', body: JSON.stringify({ value }) },
+      );
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === message.id
+            ? { ...item, feedback: result.feedback }
+            : item,
+        ),
+      );
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not save response feedback.',
+      );
+    } finally {
+      setFeedbackSavingId(null);
+    }
+  }
+
+  async function copyAnswer(content: string) {
+    try {
+      await navigator.clipboard.writeText(answerText(content));
+      setNotice('Response copied to clipboard.');
+      setError('');
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? `Could not copy response: ${caught.message}`
+          : 'Could not copy response.',
+      );
+    }
+  }
+
+  function replyTo(message: ChatMessage) {
+    setReplyingTo(message);
+    composerRef.current?.focus();
+    composerRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+  }
+
+  function openSearchResult(result: ConversationSearchResult) {
+    setConversations((current) => [
+      result.conversation,
+      ...current.filter((item) => item.id !== result.conversation.id),
+    ]);
+    setJumpTarget(result);
+    setSelectedId(result.conversation.id);
+    setSearchResults(null);
+    if (selectedId === result.conversation.id) {
+      void loadMessages(result.conversation.id, result.messageId);
+    }
   }
 
   async function loadConversations(preferredId?: string | null) {
@@ -116,11 +232,16 @@ export default function ChatApp({ session, onAccessToken }: Props) {
     }
   }
 
-  async function loadMessages(conversationId: string) {
+  async function loadMessages(
+    conversationId: string,
+    aroundMessageId?: string,
+  ) {
     setLoadingMessages(true);
     try {
+      const params = new URLSearchParams({ page: '1', limit: '100' });
+      if (aroundMessageId) params.set('messageId', aroundMessageId);
       const result = await request<{ items: ChatMessage[] }>(
-        `/conversations/${conversationId}/messages?page=1&limit=100`,
+        `/conversations/${conversationId}/messages?${params.toString()}`,
       );
       setMessages(result.items);
       setError('');
@@ -155,7 +276,13 @@ export default function ChatApp({ session, onAccessToken }: Props) {
       setMessages([]);
       return;
     }
-    void loadMessages(selectedId);
+    setReplyingTo(null);
+    void loadMessages(
+      selectedId,
+      jumpTarget?.conversation.id === selectedId
+        ? jumpTarget.messageId
+        : undefined,
+    );
   }, [selectedId]);
 
   useEffect(() => {
@@ -164,9 +291,30 @@ export default function ChatApp({ session, onAccessToken }: Props) {
     node.scrollTop = node.scrollHeight;
   }, [messages, sending]);
 
+  useEffect(() => {
+    if (
+      !jumpTarget ||
+      loadingMessages ||
+      selectedId !== jumpTarget.conversation.id
+    ) {
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      const message = document.getElementById(
+        `chat-message-${jumpTarget.messageId}`,
+      );
+      if (!message) return;
+      message.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => setJumpTarget(null), 2500);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [jumpTarget, loadingMessages, messages, selectedId]);
+
   async function startConversation() {
     setError('');
     setNotice('');
+    setReplyingTo(null);
     try {
       const created = await request<Conversation>('/conversations', {
         method: 'POST',
@@ -176,6 +324,7 @@ export default function ChatApp({ session, onAccessToken }: Props) {
         created,
         ...current.filter((item) => item.id !== created.id),
       ]);
+      setReplyingTo(null);
       setSelectedId(created.id);
       setMessages([]);
       setNotice('New conversation ready. Ask a question about your documents.');
@@ -251,6 +400,7 @@ export default function ChatApp({ session, onAccessToken }: Props) {
         messageId: string;
         answer: string;
         citations: Citation[];
+        feedback: 'LIKE' | 'DISLIKE' | null;
         model: string;
       }>(`/conversations/${conversationId}/messages`, {
         method: 'POST',
@@ -259,6 +409,7 @@ export default function ChatApp({ session, onAccessToken }: Props) {
           ...(selectedDocumentIds.length > 0
             ? { documentIds: selectedDocumentIds }
             : {}),
+          ...(replyingTo ? { replyToMessageId: replyingTo.id } : {}),
         }),
       });
 
@@ -277,8 +428,10 @@ export default function ChatApp({ session, onAccessToken }: Props) {
           content: answer.answer,
           createdAt: new Date().toISOString(),
           citations: answer.citations,
+          feedback: answer.feedback,
         },
       ]);
+      setReplyingTo(null);
 
       setConversations((current) => {
         const title =
@@ -328,27 +481,79 @@ export default function ChatApp({ session, onAccessToken }: Props) {
     );
   }
 
-  return (
-    <div className="chat-app">
-      <div className="heading-row document-heading">
-        <div>
-          <p className="eyebrow">ASK YOUR KNOWLEDGE</p>
-          <h1>Chat</h1>
-          <p className="subtitle">
-            Ask questions about documents your organization has uploaded.
-            Answers include source excerpts.
-          </p>
-        </div>
-        <div className="document-heading-actions">
+  const composer = (
+    <form
+      className="chat-composer"
+      data-landing={isLanding}
+      onSubmit={(event) => void sendQuestion(event)}
+    >
+      {replyingTo && (
+        <div className="reply-context">
+          <span>Replying to this response</span>
+          <p>{answerText(replyingTo.content).slice(0, 180)}</p>
           <button
             type="button"
-            className="button primary"
-            onClick={() => void startConversation()}
+            onClick={() => setReplyingTo(null)}
+            aria-label="Cancel reply"
           >
-            New chat
+            ×
           </button>
         </div>
+      )}
+      <textarea
+        ref={composerRef}
+        rows={3}
+        maxLength={4000}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={onComposerKeyDown}
+        placeholder="Type your question in plain language…"
+        disabled={sending}
+      />
+      <div className="chat-composer-actions">
+        <small>Enter to send · Shift+Enter for a new line</small>
+        <button
+          type="submit"
+          className="button primary"
+          disabled={sending || !draft.trim()}
+        >
+          {sending ? 'Thinking…' : 'Ask'}
+        </button>
       </div>
+    </form>
+  );
+
+  return (
+    <div className="chat-app">
+      <header className="chat-global-header">
+        <h1>Ask a Question</h1>
+        <form
+          className="chat-search-form"
+          onSubmit={(event) => void searchConversations(event)}
+        >
+          <span aria-hidden="true">⌕</span>
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search past conversations…"
+            aria-label="Search past conversations"
+          />
+          <button
+            type="submit"
+            className="button primary"
+            disabled={searching || !searchQuery.trim()}
+          >
+            {searching ? 'Searching…' : 'Search'}
+          </button>
+        </form>
+        <div className="chat-global-user">
+          <span className="chat-global-avatar" aria-hidden="true">
+            {session.user.name.slice(0, 1).toUpperCase()}
+          </span>
+          <span>{session.user.name}</span>
+        </div>
+      </header>
 
       {error && (
         <div className="alert error" role="alert">
@@ -376,172 +581,317 @@ export default function ChatApp({ session, onAccessToken }: Props) {
           </div>
         </div>
       )}
-
-      <div className="chat-layout">
-        <section className="panel chat-list-panel">
-          <div className="panel-heading">
+      {searchResults && (
+        <section className="chat-search-results" aria-live="polite">
+          <div className="chat-search-results-heading">
             <div>
-              <h2>Conversations</h2>
+              <h2>Search results</h2>
               <p>
-                {conversations.length} chat
-                {conversations.length === 1 ? '' : 's'}
+                {searchResults.length} matching message
+                {searchResults.length === 1 ? '' : 's'} for “{searchQuery}”
               </p>
             </div>
+            <button
+              type="button"
+              className="button secondary small"
+              onClick={() => setSearchResults(null)}
+            >
+              Close
+            </button>
           </div>
-          {loadingList ? (
-            <div className="empty-state">
-              <span className="loader" /> Loading conversations…
-            </div>
-          ) : conversations.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-icon">✧</div>
-              <strong>No conversations yet</strong>
-              <span>Start a chat to ask about your uploaded knowledge.</span>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void startConversation()}
-              >
-                Start chatting
-              </button>
-            </div>
+          {searchResults.length === 0 ? (
+            <p className="chat-search-empty">
+              No matching messages were found in your conversation history.
+            </p>
           ) : (
-            <div className="chat-list">
-              {conversations.map((conversation) => (
-                <button
-                  key={conversation.id}
-                  type="button"
-                  className={`chat-row ${selectedId === conversation.id ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(conversation.id)}
-                >
-                  <span className="chat-row-icon">✧</span>
-                  <span className="chat-row-content">
-                    <strong>{conversation.title}</strong>
-                    <small>
-                      {new Date(conversation.updatedAt).toLocaleString()}
-                    </small>
-                  </span>
-                </button>
+            <div className="chat-search-result-list">
+              {searchResults.map((result) => (
+                <article key={result.messageId} className="chat-search-result">
+                  <strong>{result.conversation.title}</strong>
+                  <small>
+                    {result.role === 'USER' ? 'You' : 'Assistant'} ·{' '}
+                    {new Date(result.createdAt).toLocaleString()}
+                  </small>
+                  <p>{result.content}</p>
+                  <button
+                    type="button"
+                    onClick={() => openSearchResult(result)}
+                  >
+                    Open conversation
+                  </button>
+                </article>
               ))}
             </div>
           )}
         </section>
+      )}
 
-        <section className="panel chat-thread-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>{selected?.title ?? 'New conversation'}</h2>
-              <p>
-                {selected
-                  ? 'Grounded answers from your authorized documents'
-                  : 'Ask a question to start'}
-              </p>
-            </div>
-            {selected && (
-              <button
-                type="button"
-                className="button secondary small"
-                onClick={() => void deleteConversation(selected.id)}
-              >
-                Delete
-              </button>
-            )}
+      {isLanding ? (
+        <section className="chat-landing">
+          <div className="landing-intro">
+            <span className="landing-sparkle" aria-hidden="true">
+              ✧
+            </span>
+            <h2>
+              Ask anything about {session.tenant?.name ?? 'your knowledge base'}
+            </h2>
+            <p>
+              Ask questions about your authorized documents or find a previous
+              conversation.
+            </p>
           </div>
-
+          {composer}
           {completedDocuments.length > 0 && (
-            <div className="chat-scope">
-              <span>Search in</span>
-              <div className="chat-scope-options">
+            <div className="landing-sources">
+              <div className="landing-section-title">
+                <span>KNOWLEDGE SOURCES</span>
                 <button
                   type="button"
-                  className={`chat-scope-chip ${selectedDocumentIds.length === 0 ? 'active' : ''}`}
                   onClick={() => setSelectedDocumentIds([])}
                 >
-                  All documents
+                  {selectedDocumentIds.length === 0
+                    ? 'All documents selected'
+                    : 'Clear selection'}
                 </button>
-                {completedDocuments.map((document) => (
+              </div>
+              <div className="landing-document-grid">
+                {completedDocuments.slice(0, 4).map((document, index) => (
                   <button
                     key={document.id}
                     type="button"
-                    className={`chat-scope-chip ${selectedDocumentIds.includes(document.id) ? 'active' : ''}`}
+                    className={`landing-document-card tone-${index % 4} ${selectedDocumentIds.includes(document.id) ? 'selected' : ''}`}
+                    aria-pressed={selectedDocumentIds.includes(document.id)}
                     onClick={() => toggleDocument(document.id)}
                   >
-                    {document.title}
+                    <span className="landing-document-icon" aria-hidden="true">
+                      ▤
+                    </span>
+                    <strong>{document.title}</strong>
+                    <small>
+                      {selectedDocumentIds.includes(document.id)
+                        ? 'Selected for search'
+                        : 'Ready to search'}
+                    </small>
                   </button>
                 ))}
               </div>
             </div>
           )}
-
-          <div className="chat-thread" ref={threadRef}>
-            {loadingMessages ? (
-              <div className="empty-state">
-                <span className="loader" /> Loading messages…
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="empty-state chat-empty-thread">
-                <div className="empty-icon">⌕</div>
-                <strong>Ask about your knowledge base</strong>
-                <span>
-                  Example: “Summarize the experience and skills in the uploaded
-                  CV.”
-                </span>
-              </div>
-            ) : (
-              messages.map((message) => (
-                <article
-                  key={message.id}
-                  className={`chat-bubble ${message.role.toLowerCase()}`}
-                >
-                  <header>
-                    {message.role === 'USER' ? 'You' : 'Assistant'}
-                  </header>
-                  {message.role === 'ASSISTANT' ? (
-                    <div className="markdown-content">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {answerText(message.content)}
-                      </ReactMarkdown>
-                    </div>
-                  ) : (
-                    <p>{message.content}</p>
-                  )}
-                </article>
-              ))
-            )}
-            {sending && (
-              <article className="chat-bubble assistant pending">
-                <header>Assistant</header>
-                <p>Searching your documents…</p>
-              </article>
-            )}
-          </div>
-
-          <form
-            className="chat-composer"
-            onSubmit={(event) => void sendQuestion(event)}
-          >
-            <textarea
-              rows={3}
-              maxLength={4000}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={onComposerKeyDown}
-              placeholder="Ask a question about your documents…"
-              disabled={sending}
-            />
-            <div className="chat-composer-actions">
-              <small>Enter to send · Shift+Enter for a new line</small>
+          <div className="landing-suggestions">
+            <h3>TRY ASKING</h3>
+            {suggestedQuestions.map((question) => (
               <button
-                type="submit"
-                className="button primary"
-                disabled={sending || !draft.trim()}
+                key={question}
+                type="button"
+                onClick={() => setDraft(question)}
               >
-                {sending ? 'Thinking…' : 'Ask'}
+                <span aria-hidden="true">⌕</span>
+                {question}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <div className="chat-layout">
+          <section className="panel chat-list-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Conversations</h2>
+                <p>
+                  {conversations.length} chat
+                  {conversations.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button primary small"
+                onClick={() => void startConversation()}
+              >
+                New chat
               </button>
             </div>
-          </form>
-        </section>
-      </div>
+            {loadingList ? (
+              <div className="empty-state">
+                <span className="loader" /> Loading conversations…
+              </div>
+            ) : conversations.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-icon">✧</div>
+                <strong>No conversations yet</strong>
+                <span>Start a chat to ask about your uploaded knowledge.</span>
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => void startConversation()}
+                >
+                  Start chatting
+                </button>
+              </div>
+            ) : (
+              <div className="chat-list">
+                {conversations.map((conversation) => (
+                  <button
+                    key={conversation.id}
+                    type="button"
+                    className={`chat-row ${selectedId === conversation.id ? 'selected' : ''}`}
+                    onClick={() => setSelectedId(conversation.id)}
+                  >
+                    <span className="chat-row-icon">✧</span>
+                    <span className="chat-row-content">
+                      <strong>{conversation.title}</strong>
+                      <small>
+                        {new Date(conversation.updatedAt).toLocaleString()}
+                      </small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="panel chat-thread-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>{selected?.title ?? 'New conversation'}</h2>
+                <p>
+                  {selected
+                    ? 'Grounded answers from your authorized documents'
+                    : 'Ask a question to start'}
+                </p>
+              </div>
+              {selected && (
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => void deleteConversation(selected.id)}
+                >
+                  Delete
+                </button>
+              )}
+            </div>
+
+            {completedDocuments.length > 0 && (
+              <div className="chat-scope">
+                <span>Search in</span>
+                <div className="chat-scope-options">
+                  <button
+                    type="button"
+                    className={`chat-scope-chip ${selectedDocumentIds.length === 0 ? 'active' : ''}`}
+                    onClick={() => setSelectedDocumentIds([])}
+                  >
+                    All documents
+                  </button>
+                  {completedDocuments.map((document) => (
+                    <button
+                      key={document.id}
+                      type="button"
+                      className={`chat-scope-chip ${selectedDocumentIds.includes(document.id) ? 'active' : ''}`}
+                      onClick={() => toggleDocument(document.id)}
+                    >
+                      {document.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="chat-thread" ref={threadRef}>
+              {loadingMessages ? (
+                <div className="empty-state">
+                  <span className="loader" /> Loading messages…
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="empty-state chat-empty-thread">
+                  <div className="empty-icon">⌕</div>
+                  <strong>Ask about your knowledge base</strong>
+                  <span>
+                    Example: “Summarize the experience and skills in the
+                    uploaded CV.”
+                  </span>
+                </div>
+              ) : (
+                messages.map((message) => (
+                  <article
+                    key={message.id}
+                    id={`chat-message-${message.id}`}
+                    className={`chat-bubble ${message.role.toLowerCase()}`}
+                    data-search-match={jumpTarget?.messageId === message.id}
+                  >
+                    <header>
+                      {message.role === 'USER' ? 'You' : 'Assistant'}
+                    </header>
+                    {message.role === 'ASSISTANT' ? (
+                      <>
+                        <div className="markdown-content">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {answerText(message.content)}
+                          </ReactMarkdown>
+                        </div>
+                        {message.id.startsWith('local-') ? null : (
+                          <div
+                            className="response-actions"
+                            aria-label="Response actions"
+                          >
+                            <button
+                              type="button"
+                              className={
+                                message.feedback === 'LIKE' ? 'selected' : ''
+                              }
+                              aria-label="Like response"
+                              aria-pressed={message.feedback === 'LIKE'}
+                              disabled={feedbackSavingId === message.id}
+                              onClick={() => void saveFeedback(message, 'LIKE')}
+                            >
+                              👍
+                            </button>
+                            <button
+                              type="button"
+                              className={
+                                message.feedback === 'DISLIKE' ? 'selected' : ''
+                              }
+                              aria-label="Dislike response"
+                              aria-pressed={message.feedback === 'DISLIKE'}
+                              disabled={feedbackSavingId === message.id}
+                              onClick={() =>
+                                void saveFeedback(message, 'DISLIKE')
+                              }
+                            >
+                              👎
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Copy response"
+                              onClick={() => void copyAnswer(message.content)}
+                            >
+                              Copy
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Reply to response"
+                              onClick={() => replyTo(message)}
+                            >
+                              Reply
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <p>{message.content}</p>
+                    )}
+                  </article>
+                ))
+              )}
+              {sending && (
+                <article className="chat-bubble assistant pending">
+                  <header>Assistant</header>
+                  <p>Searching your documents…</p>
+                </article>
+              )}
+            </div>
+            {composer}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

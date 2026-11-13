@@ -29,6 +29,14 @@ export class CreateMessageDto {
   @Max(20)
   topK?: number;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Assistant message this question replies to',
+  })
+  @IsOptional()
+  @IsUUID('4')
+  replyToMessageId?: string;
+
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()

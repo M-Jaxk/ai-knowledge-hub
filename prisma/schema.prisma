@@ -59,6 +59,11 @@ enum MessageRole {
   SYSTEM
 }
 
+enum MessageFeedback {
+  LIKE
+  DISLIKE
+}
+
 model Tenant {
   id        String       @id @default(uuid()) @db.Uuid
   name      String       @db.VarChar(120)
@@ -249,6 +254,7 @@ model Message {
   conversationId String       @map("conversation_id") @db.Uuid
   role           MessageRole
   content        String       @db.Text
+  feedback       MessageFeedback?
   tokenUsage     Json?        @map("token_usage") @db.JsonB
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   conversation   Conversation @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)

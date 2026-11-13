@@ -19,6 +19,7 @@ import { CreateConversationDto } from './dto/create-conversation.dto';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { ListConversationsDto } from './dto/list-conversations.dto';
 import { ListMessagesDto } from './dto/list-messages.dto';
+import { SearchConversationsDto } from './dto/search-conversations.dto';
 import { UpdateConversationDto } from './dto/update-conversation.dto';
 
 @Injectable()
@@ -66,6 +67,46 @@ export class ConversationsService {
     };
   }
 
+  async search(user: AuthenticatedUser, input: SearchConversationsDto) {
+    const tenantId = this.requireTenant(user);
+    const query = input.query.trim();
+    if (!query) throw new BadRequestException('Search query cannot be blank.');
+    const items = await this.prisma.message.findMany({
+      where: {
+        tenantId,
+        role: { in: [MessageRole.USER, MessageRole.ASSISTANT] },
+        content: { contains: query, mode: 'insensitive' },
+        conversation: {
+          is: { tenantId, userId: user.userId },
+        },
+      },
+      include: {
+        conversation: {
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+
+    return {
+      query,
+      results: items.map((message) => ({
+        messageId: message.id,
+        role: message.role,
+        content: this.searchExcerpt(message.content, query),
+        createdAt: message.createdAt,
+        conversation: message.conversation,
+      })),
+    };
+  }
+
   async get(user: AuthenticatedUser, id: string) {
     return this.presentConversation(
       await this.requireOwnedConversation(user, id),
@@ -107,6 +148,52 @@ export class ConversationsService {
       tenantId: conversation.tenantId,
       conversationId: conversation.id,
     };
+    if (query.messageId) {
+      const target = await this.prisma.message.findFirst({
+        where: { ...where, id: query.messageId },
+        include: { citations: true },
+      });
+      if (!target) throw new NotFoundException('Message not found');
+
+      const beforeWhere: Prisma.MessageWhereInput = {
+        ...where,
+        OR: [
+          { createdAt: { lt: target.createdAt } },
+          { createdAt: target.createdAt, id: { lt: target.id } },
+        ],
+      };
+      const afterWhere: Prisma.MessageWhereInput = {
+        ...where,
+        OR: [
+          { createdAt: { gt: target.createdAt } },
+          { createdAt: target.createdAt, id: { gt: target.id } },
+        ],
+      };
+      const [before, after, total] = await this.prisma.$transaction([
+        this.prisma.message.findMany({
+          where: beforeWhere,
+          include: { citations: true },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 20,
+        }),
+        this.prisma.message.findMany({
+          where: afterWhere,
+          include: { citations: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 20,
+        }),
+        this.prisma.message.count({ where }),
+      ]);
+      const items = [...before.reverse(), target, ...after];
+      return {
+        conversationId: conversation.id,
+        items: items.map((item) => this.presentMessage(item)),
+        page: 1,
+        limit: items.length,
+        total,
+      };
+    }
+
     const [items, total] = await this.prisma.$transaction([
       this.prisma.message.findMany({
         where,
@@ -139,6 +226,21 @@ export class ConversationsService {
     }
 
     const question = input.message.trim();
+    const repliedMessage = input.replyToMessageId
+      ? await this.prisma.message.findFirst({
+          where: {
+            id: input.replyToMessageId,
+            tenantId: conversation.tenantId,
+            conversationId: conversation.id,
+            role: MessageRole.ASSISTANT,
+          },
+          select: { content: true },
+        })
+      : null;
+    if (input.replyToMessageId && !repliedMessage) {
+      throw new NotFoundException('Assistant message to reply to not found');
+    }
+
     const history = await this.prisma.message.findMany({
       where: {
         tenantId: conversation.tenantId,
@@ -158,13 +260,25 @@ export class ConversationsService {
         user.platformRole === PlatformRole.SUPER_ADMIN ||
         user.role === TenantRole.TENANT_ADMIN,
       question,
-      history: history.reverse().map((message) => ({
-        role:
-          message.role === MessageRole.ASSISTANT
-            ? ('assistant' as const)
-            : ('user' as const),
-        content: message.content,
-      })),
+      history: history
+        .reverse()
+        .map((message) => ({
+          role:
+            message.role === MessageRole.ASSISTANT
+              ? ('assistant' as const)
+              : ('user' as const),
+          content: message.content,
+        }))
+        .concat(
+          repliedMessage
+            ? [
+                {
+                  role: 'assistant' as const,
+                  content: `The user is replying specifically to this earlier assistant response:\n${repliedMessage.content}`,
+                },
+              ]
+            : [],
+        ),
       documentIds: input.documentIds,
       topK: input.topK,
     });
@@ -229,6 +343,7 @@ export class ConversationsService {
         pageNumber: citation.pageNumber,
         excerpt: citation.excerpt,
       })),
+      feedback: persisted.assistantMessage.feedback,
       usage: {
         inputTokens: answer.usage.inputTokens,
         outputTokens: answer.usage.outputTokens,
@@ -236,6 +351,30 @@ export class ConversationsService {
       model: answer.model,
       confidence: null,
     };
+  }
+
+  async setMessageFeedback(
+    user: AuthenticatedUser,
+    conversationId: string,
+    messageId: string,
+    input: { value: 'LIKE' | 'DISLIKE' },
+  ) {
+    const conversation = await this.requireOwnedConversation(
+      user,
+      conversationId,
+    );
+    const updated = await this.prisma.message.updateMany({
+      where: {
+        id: messageId,
+        tenantId: conversation.tenantId,
+        conversationId: conversation.id,
+        role: MessageRole.ASSISTANT,
+      },
+      data: { feedback: input.value },
+    });
+    if (updated.count !== 1)
+      throw new NotFoundException('Assistant message not found');
+    return { messageId, feedback: input.value };
   }
 
   private async requireOwnedConversation(user: AuthenticatedUser, id: string) {
@@ -259,6 +398,15 @@ export class ConversationsService {
     const compact = question.replace(/\s+/g, ' ').trim();
     if (compact.length <= 80) return compact;
     return `${compact.slice(0, 77).trimEnd()}...`;
+  }
+
+  private searchExcerpt(content: string, query: string): string {
+    const matchIndex = content
+      .toLocaleLowerCase()
+      .indexOf(query.toLocaleLowerCase());
+    const start = Math.max(0, matchIndex - 120);
+    const end = Math.min(content.length, start + 360);
+    return `${start > 0 ? '…' : ''}${content.slice(start, end).trim()}${end < content.length ? '…' : ''}`;
   }
 
   private presentConversation(conversation: {
@@ -287,6 +435,7 @@ export class ConversationsService {
     conversationId: string;
     role: MessageRole;
     content: string;
+    feedback: 'LIKE' | 'DISLIKE' | null;
     tokenUsage: Prisma.JsonValue | null;
     createdAt: Date;
     citations: Array<{
@@ -303,6 +452,7 @@ export class ConversationsService {
       conversationId: message.conversationId,
       role: message.role,
       content: message.content,
+      feedback: message.feedback,
       tokenUsage: message.tokenUsage,
       createdAt: message.createdAt,
       citations: message.citations.map((citation) => ({
