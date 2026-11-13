@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.env
+coverage
+frontend
+docs
+tests
+PROJECT_SPEC.md
+README.md
+AGENTS.md

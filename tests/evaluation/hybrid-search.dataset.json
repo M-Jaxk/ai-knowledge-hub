@@ -1,0 +1,43 @@
+{
+  "name": "hybrid-search-representative",
+  "description": "Offline ranked-list fixtures used to compare semantic-only retrieval against hybrid RRF fusion.",
+  "rrfK": 60,
+  "topK": 3,
+  "cases": [
+    {
+      "id": "exact-policy-phrase",
+      "query": "annual leave entitlement",
+      "relevantIds": ["leave-policy-chunk"],
+      "semanticRanking": ["onboarding-chunk", "benefits-overview-chunk", "leave-policy-chunk"],
+      "keywordRanking": ["leave-policy-chunk", "pto-form-chunk", "benefits-overview-chunk"]
+    },
+    {
+      "id": "deployment-runbook",
+      "query": "blue green deployment checklist",
+      "relevantIds": ["deploy-checklist-chunk"],
+      "semanticRanking": ["architecture-overview-chunk", "deploy-checklist-chunk", "incident-response-chunk"],
+      "keywordRanking": ["deploy-checklist-chunk", "release-notes-chunk", "architecture-overview-chunk"]
+    },
+    {
+      "id": "payment-troubleshooting",
+      "query": "failed payment retry guidance",
+      "relevantIds": ["payments-retry-chunk"],
+      "semanticRanking": ["billing-overview-chunk", "payments-retry-chunk", "support-macros-chunk"],
+      "keywordRanking": ["payments-retry-chunk", "card-decline-codes-chunk", "billing-overview-chunk"]
+    },
+    {
+      "id": "security-policy",
+      "query": "password rotation policy",
+      "relevantIds": ["password-policy-chunk"],
+      "semanticRanking": ["access-control-chunk", "password-policy-chunk", "device-hardening-chunk"],
+      "keywordRanking": ["password-policy-chunk", "mfa-setup-chunk", "access-control-chunk"]
+    },
+    {
+      "id": "unanswerable-acronym",
+      "query": "ZZZ-NOMATCH-TOKEN",
+      "relevantIds": [],
+      "semanticRanking": ["architecture-overview-chunk", "benefits-overview-chunk"],
+      "keywordRanking": []
+    }
+  ]
+}

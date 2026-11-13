@@ -1,0 +1,275 @@
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+enum TenantStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum PlatformRole {
+  USER
+  SUPER_ADMIN
+}
+
+enum TenantRole {
+  TENANT_ADMIN
+  MANAGER
+  EMPLOYEE
+  VIEWER
+}
+
+enum DocumentStatus {
+  PENDING_PROCESSING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DocumentPermissionPrincipalType {
+  USER
+  ROLE
+}
+
+enum DocumentPermissionLevel {
+  READ
+  MANAGE
+}
+
+enum ConversationStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model Tenant {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(120)
+  slug      String       @unique @db.VarChar(80)
+  status    TenantStatus @default(ACTIVE)
+  settings  Json         @default("{}") @db.JsonB
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships TenantMembership[]
+  refreshTokens RefreshToken[]
+  invitations TenantInvitation[]
+  documents Document[]
+  conversations Conversation[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique @db.VarChar(254)
+  name         String       @db.VarChar(120)
+  passwordHash String       @map("password_hash") @db.VarChar(255)
+  status       UserStatus   @default(ACTIVE)
+  platformRole PlatformRole @default(USER) @map("platform_role")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships  TenantMembership[]
+  refreshTokens RefreshToken[]
+  invitationsCreated TenantInvitation[] @relation("TenantInvitationCreator")
+  uploadedDocuments Document[] @relation("DocumentUploader")
+  conversations Conversation[]
+
+  @@map("users")
+}
+
+model TenantMembership {
+  id        String     @id @default(uuid()) @db.Uuid
+  tenantId  String     @map("tenant_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  role      TenantRole @default(EMPLOYEE)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("tenant_memberships")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  userId    String    @map("user_id") @db.Uuid
+  tenantId  String?   @map("tenant_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant    Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model TenantInvitation {
+  id          String     @id @default(uuid()) @db.Uuid
+  tokenHash   String     @unique @map("token_hash") @db.Char(64)
+  email       String     @db.VarChar(254)
+  tenantId    String     @map("tenant_id") @db.Uuid
+  role        TenantRole
+  createdById String     @map("created_by_id") @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt   DateTime   @map("expires_at") @db.Timestamptz(6)
+  acceptedAt  DateTime?  @map("accepted_at") @db.Timestamptz(6)
+  tenant      Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy   User       @relation("TenantInvitationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, acceptedAt])
+  @@index([expiresAt])
+  @@map("tenant_invitations")
+}
+
+model Document {
+  id               String         @id @default(uuid()) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  uploadedById     String         @map("uploaded_by_id") @db.Uuid
+  title            String         @db.VarChar(200)
+  originalFilename String         @map("original_filename") @db.VarChar(255)
+  storageKey       String         @unique @map("storage_key") @db.VarChar(512)
+  mimeType         String         @map("mime_type") @db.VarChar(127)
+  fileSize         BigInt         @map("file_size")
+  checksum         String         @db.Char(64)
+  version          Int            @default(1)
+  status           DocumentStatus @default(PENDING_PROCESSING)
+  errorMessage     String?        @map("error_message") @db.Text
+  deletedAt        DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uploadedBy       User           @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  permissions      DocumentPermission[]
+  chunks           DocumentChunk[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, checksum])
+  @@index([tenantId, deletedAt, createdAt])
+  @@index([tenantId, status])
+  @@map("documents")
+}
+
+model DocumentPermission {
+  id            String                          @id @default(uuid()) @db.Uuid
+  tenantId      String                          @map("tenant_id") @db.Uuid
+  documentId    String                          @map("document_id") @db.Uuid
+  principalType DocumentPermissionPrincipalType @map("principal_type")
+  principalId   String                          @map("principal_id") @db.VarChar(120)
+  permission    DocumentPermissionLevel
+  createdAt     DateTime                        @default(now()) @map("created_at") @db.Timestamptz(6)
+  document      Document                        @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, documentId, principalType, principalId, permission])
+  @@index([tenantId, principalType, principalId])
+  @@map("document_permissions")
+}
+
+model DocumentChunk {
+  id                     String                       @id @default(uuid()) @db.Uuid
+  tenantId               String                       @map("tenant_id") @db.Uuid
+  documentId             String                       @map("document_id") @db.Uuid
+  documentVersion        Int                          @map("document_version")
+  chunkIndex             Int                          @map("chunk_index")
+  content                String                       @db.Text
+  contentTsv             Unsupported("tsvector")?     @map("content_tsv")
+  embedding              Unsupported("vector(768)")
+  embeddingModel         String                       @map("embedding_model") @db.VarChar(100)
+  embeddingDimensions    Int                          @map("embedding_dimensions")
+  embeddingConfigVersion Int                          @map("embedding_config_version")
+  metadata               Json                         @default("{}") @db.JsonB
+  createdAt              DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  document               Document                     @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, documentId, documentVersion, chunkIndex])
+  @@index([tenantId, documentId, documentVersion])
+  @@index([tenantId, embeddingModel, embeddingConfigVersion])
+  @@map("document_chunks")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  eventType     String    @map("event_type") @db.VarChar(100)
+  aggregateType String    @map("aggregate_type") @db.VarChar(100)
+  aggregateId   String    @map("aggregate_id") @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  payload       Json      @db.JsonB
+  occurredAt    DateTime  @map("occurred_at") @db.Timestamptz(6)
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+  attempts      Int       @default(0)
+  lastError     String?   @map("last_error") @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([publishedAt, createdAt])
+  @@index([tenantId, aggregateId])
+  @@map("outbox_events")
+}
+
+model Conversation {
+  id        String             @id @default(uuid()) @db.Uuid
+  tenantId  String             @map("tenant_id") @db.Uuid
+  userId    String             @map("user_id") @db.Uuid
+  title     String             @db.VarChar(200)
+  status    ConversationStatus @default(ACTIVE)
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, userId, updatedAt])
+  @@index([tenantId, status, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(uuid()) @db.Uuid
+  tenantId       String       @map("tenant_id") @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  role           MessageRole
+  content        String       @db.Text
+  tokenUsage     Json?        @map("token_usage") @db.JsonB
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation   Conversation @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
+  citations      MessageCitation[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, conversationId, createdAt])
+  @@map("messages")
+}
+
+model MessageCitation {
+  id         String  @id @default(uuid()) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  messageId  String  @map("message_id") @db.Uuid
+  documentId String  @map("document_id") @db.Uuid
+  chunkId    String  @map("chunk_id") @db.Uuid
+  pageNumber Int?    @map("page_number")
+  excerpt    String  @db.VarChar(500)
+  message    Message @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId, messageId])
+  @@index([tenantId, documentId])
+  @@map("message_citations")
+}
