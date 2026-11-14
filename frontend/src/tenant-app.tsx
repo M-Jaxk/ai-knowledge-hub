@@ -4,8 +4,8 @@ import type { AuthResponse } from './auth-client';
 import { authenticatedFetch } from './auth-client';
 import ChatApp from './chat-app';
 import DocumentsApp from './documents-app';
-import ImagesApp from './images-app';
 import ProductImportsApp from './product-imports-app';
+import ProductVisualSearch from './product-visual-search';
 
 type Tenant = {
   id: string;
@@ -212,12 +212,12 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
           <button
             type="button"
             className={`rail-link ${section === 'images' ? 'active' : ''}`}
-            title="Image Search"
+            title="Product Search"
             aria-current={section === 'images' ? 'page' : undefined}
             onClick={() => setSection('images')}
           >
             <span aria-hidden="true">▧</span>
-            Image Search
+            Product Search
           </button>
           {isAdmin && session.tenant && (
             <button
@@ -262,7 +262,7 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
               {section === 'documents'
                 ? 'Knowledge Sources'
                 : section === 'images'
-                  ? 'Image Search'
+                  ? 'Product Search'
                   : section === 'imports'
                     ? 'Product Imports'
                     : 'Organization'}
@@ -281,7 +281,10 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
           ) : section === 'documents' ? (
             <DocumentsApp session={session} onAccessToken={onAccessToken} />
           ) : section === 'images' ? (
-            <ImagesApp session={session} onAccessToken={onAccessToken} />
+            <ProductVisualSearch
+              session={session}
+              onAccessToken={onAccessToken}
+            />
           ) : section === 'imports' && isAdmin && session.tenant ? (
             <ProductImportsApp
               session={session}
