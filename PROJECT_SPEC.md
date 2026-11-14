@@ -1,4 +1,5 @@
 # Multi-Tenant AI Knowledge Hub
+
 ## Project Specification & Implementation Guide
 
 **Document:** PROJECT_SPEC.md  
@@ -52,6 +53,8 @@ Users can ask questions about authorized documents and receive contextual AI-gen
 - Multi-tenant organization management.
 - User authentication and authorization.
 - Document upload and management.
+- Tenant-scoped image upload, caption indexing, and text-to-image search (Phase 1).
+- Tenant-scoped product catalog CRUD for visual-search catalog foundations.
 - PDF, DOCX, TXT, and Markdown processing.
 - Text extraction and normalization.
 - Document chunking.
@@ -82,53 +85,122 @@ Users can ask questions about authorized documents and receive contextual AI-gen
 
 ## 2.1 Backend
 
-| Technology | Purpose |
-|---|---|
-| Node.js | Runtime |
-| TypeScript | Programming language |
-| NestJS | Backend framework |
-| REST API | Client communication |
-| Swagger | API documentation |
-| class-validator | Request validation |
-| Prisma | Database ORM |
-| Jest | Unit and integration testing |
+| Technology      | Purpose                      |
+| --------------- | ---------------------------- |
+| Node.js         | Runtime                      |
+| TypeScript      | Programming language         |
+| NestJS          | Backend framework            |
+| REST API        | Client communication         |
+| Swagger         | API documentation            |
+| class-validator | Request validation           |
+| Prisma          | Database ORM                 |
+| Jest            | Unit and integration testing |
 
 ## 2.2 AI and RAG
 
-| Technology | Purpose |
-|---|---|
-| Ollama | Local model runtime |
-| Qwen 3.5 9B | Local LLM |
-| nomic-embed-text | Embedding generation |
-| PostgreSQL + pgvector | Vector database |
-| Custom RAG orchestration | Retrieval and generation |
-| Cosine similarity | Vector similarity |
+| Technology                               | Purpose                  |
+| ---------------------------------------- | ------------------------ |
+| Ollama                                   | Local model runtime      |
+| Qwen 3.5 9B                              | Local LLM                |
+| nomic-embed-text                         | Document RAG embeddings  |
+| EmbeddingGemma 2                         | Shared image/text search embeddings |
+| Ollama vision model (for example, LLaVA) | Image captions and descriptions |
+| PostgreSQL + pgvector                    | Vector database          |
+| Custom RAG orchestration                 | Retrieval and generation |
+| Cosine similarity                        | Vector similarity        |
 
 ## 2.3 Infrastructure
 
-| Technology | Purpose |
-|---|---|
-| Docker | Containerization |
-| Docker Compose | Local orchestration |
-| RabbitMQ | Event-driven processing |
-| MinIO | S3-compatible document storage |
+| Technology       | Purpose                               |
+| ---------------- | ------------------------------------- |
+| Docker           | Containerization                      |
+| Docker Compose   | Local orchestration                   |
+| RabbitMQ         | Event-driven processing               |
+| MinIO            | S3-compatible document storage        |
 | Redis (optional) | Caching and distributed rate limiting |
-| Nginx | Reverse proxy |
-| GitHub Actions | CI/CD |
+| Nginx            | Reverse proxy                         |
+| GitHub Actions   | CI/CD                                 |
 
 ## 2.4 Production AWS Migration
 
-| Local | AWS Production |
-|---|---|
-| Ollama | Amazon Bedrock |
-| MinIO | Amazon S3 |
-| RabbitMQ | Amazon MQ or Amazon SQS |
-| pgvector | Amazon Aurora PostgreSQL with pgvector |
-| Docker Compose | Amazon ECS Fargate |
-| Local secrets | AWS Secrets Manager |
-| Local monitoring | Amazon CloudWatch |
+| Local            | AWS Production                         |
+| ---------------- | -------------------------------------- |
+| Ollama           | Amazon Bedrock                         |
+| MinIO            | Amazon S3                              |
+| RabbitMQ         | Amazon MQ or Amazon SQS                |
+| pgvector         | Amazon Aurora PostgreSQL with pgvector |
+| Docker Compose   | Amazon ECS Fargate                     |
+| Local secrets    | AWS Secrets Manager                    |
+| Local monitoring | Amazon CloudWatch                      |
 
 **Important:** Keep the provider implementations interchangeable. Do not couple business logic directly to Ollama, MinIO, or PostgreSQL-specific infrastructure APIs.
+
+## 2.2 Image Search Phases
+
+Image search is an independent retrieval path and must not alter document-text
+ingestion, `document_chunks`, or text RAG ranking.
+
+### Product catalog foundation — Phase 1
+
+- Store products, product image references, and product embeddings in dedicated
+  tenant-scoped tables; never place product vectors in `document_chunks`.
+- Enforce tenant-scoped SKU uniqueness and tenant scoping in all catalog
+  operations.
+- Keep product writes restricted to tenant/platform administrators. All active
+  tenant roles can read their organization catalog.
+- Use `ProductsService` as the shared product-creation path so later manual
+  operations and bulk import can reuse its validation and persistence logic.
+- Current product image references are HTTP(S) metadata only. Image upload to
+  private storage and AI processing belong to later roadmap phases.
+- Product embedding schema uses the verified 768-dimensional
+  EmbeddingGemma 2 space. Product vector generation/indexing is not part of
+  catalog CRUD and document RAG remains on `nomic-embed-text`.
+
+### Phase 1 — Native image embeddings
+
+- Accept standalone JPEG, PNG, and WebP image uploads.
+- Store original image files in private object storage and scope records/search
+  by the authenticated tenant.
+- Process uploads asynchronously through the existing outbox and RabbitMQ
+  worker pipeline.
+- Use a configurable Ollama vision model (`OLLAMA_VISION_MODEL`) to produce a
+  concise factual caption for display and metadata.
+- Embed image bytes and image-search text queries with a separate configurable
+  multimodal model (`OLLAMA_IMAGE_EMBEDDING_MODEL`, default
+  `embeddinggemma-2`). Both modalities must return vectors from the same
+  embedding space. Use the model's search-query task instruction for text
+  queries and no prefix for image bytes. The initial expected dimension is 768.
+- Keep document RAG on `OLLAMA_EMBEDDING_MODEL` (default `nomic-embed-text`).
+- Store native image vectors in the separate `image_search_vectors` table;
+  never add image entries to `document_chunks`.
+- The image-search UI and endpoint return images only. Document text search and
+  RAG remain unchanged.
+- Image binaries are limited to JPEG, PNG, and WebP files up to 10 MB. Image
+  storage is included in the organization storage quota.
+
+This phase provides native text-to-image semantic search. The selected model
+and Ollama runtime must support multimodal inputs on `/api/embed`; image and
+text embeddings must have matching dimensions and be comparable in a shared
+space. Captions are supplementary and are not used to produce image vectors.
+
+### Phase 2 — Product catalog indexing
+
+- Add ecommerce product records and index product images plus product text with
+  the image embedding provider so text/image queries share a vector space.
+- Use the model's recommended titled-document format (`title: ... | text: ...`)
+  for product text; use `task: search result | query: ...` for text queries.
+- Keep tenant scoping and product authorization in the catalog retrieval path.
+- Do not mix product or customer-image vectors into `document_chunks`.
+
+### Phase 3 — Federated search
+
+- Search the document-text, caption, and native visual indexes independently.
+- Apply tenant and asset/document authorization in each retrieval path before
+  returning content.
+- Merge ranked result lists using rank fusion (for example, reciprocal rank
+  fusion); do not compare raw scores from different embedding spaces.
+- Keep image matches out of text RAG context unless a future, explicit
+  multimodal-answer feature is designed and permission-checked.
 
 ---
 
@@ -329,13 +401,13 @@ Each organization represents an independent tenant with its own users, documents
 
 ### tenants
 
-| Column | Type |
-|---|---|
-| id | UUID |
-| name | VARCHAR |
-| slug | VARCHAR |
-| status | VARCHAR |
-| settings | JSONB |
+| Column     | Type      |
+| ---------- | --------- |
+| id         | UUID      |
+| name       | VARCHAR   |
+| slug       | VARCHAR   |
+| status     | VARCHAR   |
+| settings   | JSONB     |
 | created_at | TIMESTAMP |
 | updated_at | TIMESTAMP |
 
@@ -384,13 +456,13 @@ Provide secure authentication and authorization.
 
 ## Roles
 
-| Role | Permissions |
-|---|---|
-| SUPER_ADMIN | Platform administration |
-| TENANT_ADMIN | Manage organization |
-| MANAGER | Manage assigned resources |
-| EMPLOYEE | Access authorized documents |
-| VIEWER | Read-only authorized resources |
+| Role         | Permissions                    |
+| ------------ | ------------------------------ |
+| SUPER_ADMIN  | Platform administration        |
+| TENANT_ADMIN | Manage organization            |
+| MANAGER      | Manage assigned resources      |
+| EMPLOYEE     | Access authorized documents    |
+| VIEWER       | Read-only authorized resources |
 
 ## Authorization Flow
 
@@ -489,33 +561,33 @@ UPDATED / DELETED
 
 ### documents
 
-| Column | Type |
-|---|---|
-| id | UUID |
-| tenant_id | UUID |
-| uploaded_by | UUID |
-| title | VARCHAR |
-| original_filename | VARCHAR |
-| storage_key | VARCHAR |
-| mime_type | VARCHAR |
-| file_size | BIGINT |
-| checksum | VARCHAR |
-| version | INTEGER |
-| status | VARCHAR |
-| error_message | TEXT |
-| created_at | TIMESTAMP |
-| updated_at | TIMESTAMP |
+| Column            | Type      |
+| ----------------- | --------- |
+| id                | UUID      |
+| tenant_id         | UUID      |
+| uploaded_by       | UUID      |
+| title             | VARCHAR   |
+| original_filename | VARCHAR   |
+| storage_key       | VARCHAR   |
+| mime_type         | VARCHAR   |
+| file_size         | BIGINT    |
+| checksum          | VARCHAR   |
+| version           | INTEGER   |
+| status            | VARCHAR   |
+| error_message     | TEXT      |
+| created_at        | TIMESTAMP |
+| updated_at        | TIMESTAMP |
 
 ### document_permissions
 
-| Column | Type |
-|---|---|
-| id | UUID |
-| tenant_id | UUID |
-| document_id | UUID |
+| Column         | Type    |
+| -------------- | ------- |
+| id             | UUID    |
+| tenant_id      | UUID    |
+| document_id    | UUID    |
 | principal_type | VARCHAR |
-| principal_id | UUID |
-| permission | VARCHAR |
+| principal_id   | UUID    |
+| permission     | VARCHAR |
 
 Permissions:
 
@@ -618,9 +690,7 @@ Implement separate extractors:
 interface DocumentExtractor {
   supports(mimeType: string): boolean;
 
-  extract(
-    file: Buffer
-  ): Promise<ExtractedDocument>;
+  extract(file: Buffer): Promise<ExtractedDocument>;
 }
 ```
 
@@ -651,13 +721,13 @@ Split documents into smaller meaningful sections.
 
 Recommended initial configuration:
 
-| Parameter | Initial value |
-|---|---:|
-| Chunk size | 500–800 tokens |
-| Overlap | 80–120 tokens |
-| Retrieval top-K | 5 |
-| Minimum content | Configurable |
-| Maximum document size | Configurable |
+| Parameter             |  Initial value |
+| --------------------- | -------------: |
+| Chunk size            | 500–800 tokens |
+| Overlap               |  80–120 tokens |
+| Retrieval top-K       |              5 |
+| Minimum content       |   Configurable |
+| Maximum document size |   Configurable |
 
 Use token-aware chunking when possible. Character counts are not equivalent to token counts.
 
@@ -718,13 +788,9 @@ Default embedding dimensions:
 
 ```typescript
 export interface EmbeddingProvider {
-  generateEmbedding(
-    text: string
-  ): Promise<number[]>;
+  generateEmbedding(text: string): Promise<number[]>;
 
-  generateEmbeddings(
-    texts: string[]
-  ): Promise<number[][]>;
+  generateEmbeddings(texts: string[]): Promise<number[][]>;
 }
 ```
 
@@ -782,17 +848,17 @@ PostgreSQL + pgvector.
 
 ### document_chunks
 
-| Column | Type |
-|---|---|
-| id | UUID |
-| tenant_id | UUID |
-| document_id | UUID |
-| document_version | INTEGER |
-| chunk_index | INTEGER |
-| content | TEXT |
-| embedding | VECTOR(768) |
-| metadata | JSONB |
-| created_at | TIMESTAMP |
+| Column           | Type        |
+| ---------------- | ----------- |
+| id               | UUID        |
+| tenant_id        | UUID        |
+| document_id      | UUID        |
+| document_version | INTEGER     |
+| chunk_index      | INTEGER     |
+| content          | TEXT        |
+| embedding        | VECTOR(768) |
+| metadata         | JSONB       |
+| created_at       | TIMESTAMP   |
 
 Add:
 
@@ -924,9 +990,7 @@ interface RetrievalOptions {
 
 ```typescript
 interface Retriever {
-  retrieve(
-    options: RetrievalOptions
-  ): Promise<RetrievedChunk[]>;
+  retrieve(options: RetrievalOptions): Promise<RetrievedChunk[]>;
 }
 ```
 
@@ -996,9 +1060,7 @@ Return Answer
 
 ```typescript
 export interface LLMProvider {
-  generateResponse(
-    request: LLMRequest
-  ): Promise<LLMResponse>;
+  generateResponse(request: LLMRequest): Promise<LLMResponse>;
 }
 ```
 
@@ -1648,16 +1710,16 @@ Create a dataset containing:
 
 Measure:
 
-| Metric | Purpose |
-|---|---|
-| Recall@K | Relevant content retrieval |
-| Precision@K | Retrieval relevance |
-| MRR | Ranking quality |
-| Faithfulness | Groundedness of generated answers |
-| Citation accuracy | Source correctness |
-| Answer relevance | Helpfulness of responses |
-| Retrieval latency | Search performance |
-| End-to-end latency | Complete user experience |
+| Metric             | Purpose                           |
+| ------------------ | --------------------------------- |
+| Recall@K           | Relevant content retrieval        |
+| Precision@K        | Retrieval relevance               |
+| MRR                | Ranking quality                   |
+| Faithfulness       | Groundedness of generated answers |
+| Citation accuracy  | Source correctness                |
+| Answer relevance   | Helpfulness of responses          |
+| Retrieval latency  | Search performance                |
+| End-to-end latency | Complete user experience          |
 
 ---
 
@@ -1716,8 +1778,11 @@ MINIO_BUCKET=
 OLLAMA_BASE_URL=
 OLLAMA_CHAT_MODEL=qwen3.5:9b
 OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+OLLAMA_IMAGE_EMBEDDING_MODEL=embeddinggemma-2
 
 EMBEDDING_DIMENSIONS=768
+IMAGE_EMBEDDING_DIMENSIONS=768
+IMAGE_EMBEDDING_CONFIG_VERSION=1
 
 REDIS_URL=
 ```
@@ -1730,18 +1795,18 @@ Never commit actual credentials.
 
 Use these patterns where they solve real design problems.
 
-| Pattern | Application |
-|---|---|
-| Strategy | Multiple LLM and embedding providers |
-| Adapter | Ollama, Bedrock, MinIO integrations |
-| Factory | Provider selection |
-| Repository | Database abstraction |
-| Dependency Injection | Module dependencies |
-| Observer / Event-driven | RabbitMQ events |
-| Chain of Responsibility | Document extraction and validation |
-| Template Method | Shared document processing lifecycle |
-| Outbox Pattern | Reliable event publishing |
-| Idempotent Consumer | Duplicate event handling |
+| Pattern                 | Application                          |
+| ----------------------- | ------------------------------------ |
+| Strategy                | Multiple LLM and embedding providers |
+| Adapter                 | Ollama, Bedrock, MinIO integrations  |
+| Factory                 | Provider selection                   |
+| Repository              | Database abstraction                 |
+| Dependency Injection    | Module dependencies                  |
+| Observer / Event-driven | RabbitMQ events                      |
+| Chain of Responsibility | Document extraction and validation   |
+| Template Method         | Shared document processing lifecycle |
+| Outbox Pattern          | Reliable event publishing            |
+| Idempotent Consumer     | Duplicate event handling             |
 
 ## SOLID
 
@@ -1862,22 +1927,22 @@ Maintain a `docs/IMPLEMENTATION_STATUS.md` file.
 
 Use this format:
 
-| Phase | Module | Status |
-|---|---|---|
-| 1 | Project Foundation | Pending |
-| 2 | Tenant Management | Pending |
-| 3 | Authentication and RBAC | Pending |
-| 4 | Document Management | Pending |
-| 5 | Document Ingestion | Pending |
-| 6 | Embedding Service | Pending |
-| 7 | Vector Database | Pending |
-| 8 | Retrieval Service | Pending |
-| 9 | RAG Orchestration | Pending |
-| 10 | Conversations | Pending |
-| 11 | RabbitMQ Reliability | Pending |
-| 12 | Usage and Audit | Pending |
-| 13 | Testing and Optimization | Pending |
-| 14 | Production Deployment | Pending |
+| Phase | Module                   | Status  |
+| ----- | ------------------------ | ------- |
+| 1     | Project Foundation       | Pending |
+| 2     | Tenant Management        | Pending |
+| 3     | Authentication and RBAC  | Pending |
+| 4     | Document Management      | Pending |
+| 5     | Document Ingestion       | Pending |
+| 6     | Embedding Service        | Pending |
+| 7     | Vector Database          | Pending |
+| 8     | Retrieval Service        | Pending |
+| 9     | RAG Orchestration        | Pending |
+| 10    | Conversations            | Pending |
+| 11    | RabbitMQ Reliability     | Pending |
+| 12    | Usage and Audit          | Pending |
+| 13    | Testing and Optimization | Pending |
+| 14    | Production Deployment    | Pending |
 
 Status values:
 
