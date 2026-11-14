@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, TenantRole, TenantStatus } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../../database/prisma.service';
@@ -19,7 +25,10 @@ export class TenantsService {
   constructor(private readonly prisma: PrismaService) {}
 
   list() {
-    return this.prisma.tenant.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    return this.prisma.tenant.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
   }
 
   async create(input: CreateTenantDto) {
@@ -45,34 +54,54 @@ export class TenantsService {
   }
 
   async getCurrent(user: AuthenticatedUser) {
-    if (!user.tenantId) throw new ForbiddenException('No organization is selected');
+    if (!user.tenantId)
+      throw new ForbiddenException('No organization is selected');
     return this.get(user.tenantId);
   }
 
   async updateCurrent(user: AuthenticatedUser, input: UpdateTenantDto) {
-    if (!user.tenantId) throw new ForbiddenException('No organization is selected');
-    if (input.status !== undefined) throw new ForbiddenException('Only platform administrators can change tenant status');
+    if (!user.tenantId)
+      throw new ForbiddenException('No organization is selected');
+    if (input.status !== undefined)
+      throw new ForbiddenException(
+        'Only platform administrators can change tenant status',
+      );
     return this.update(user.tenantId, input);
   }
 
   async getCurrentUsage(user: AuthenticatedUser) {
-    if (!user.tenantId) throw new ForbiddenException('No organization is selected');
+    if (!user.tenantId)
+      throw new ForbiddenException('No organization is selected');
     return this.getUsage(user.tenantId);
   }
 
-  async createCurrentInvitation(user: AuthenticatedUser, input: CreateInvitationDto) {
-    if (!user.tenantId) throw new ForbiddenException('No organization is selected');
+  async createCurrentInvitation(
+    user: AuthenticatedUser,
+    input: CreateInvitationDto,
+  ) {
+    if (!user.tenantId)
+      throw new ForbiddenException('No organization is selected');
     if (input.role === TenantRole.TENANT_ADMIN) {
-      throw new ForbiddenException('Tenant administrators cannot invite another tenant administrator');
+      throw new ForbiddenException(
+        'Tenant administrators cannot invite another tenant administrator',
+      );
     }
     return this.createInvitation(user, user.tenantId, input);
   }
 
-  async createInvitation(user: AuthenticatedUser, tenantId: string, input: CreateInvitationDto) {
+  async createInvitation(
+    user: AuthenticatedUser,
+    tenantId: string,
+    input: CreateInvitationDto,
+  ) {
     const tenant = await this.get(tenantId);
-    if (tenant.status !== TenantStatus.ACTIVE) throw new ForbiddenException('Disabled organizations cannot be invited');
-    const existingUser = await this.prisma.user.findUnique({ where: { email: input.email } });
-    if (existingUser) throw new ConflictException('An account already exists for this email');
+    if (tenant.status !== TenantStatus.ACTIVE)
+      throw new ForbiddenException('Disabled organizations cannot be invited');
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email: input.email },
+    });
+    if (existingUser)
+      throw new ConflictException('An account already exists for this email');
 
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -115,11 +144,20 @@ export class TenantsService {
   async getUsage(id: string) {
     const tenant = await this.get(id);
     const settings = tenant.settings as unknown as TenantSettingsDto;
-    const users = await this.prisma.tenantMembership.count({ where: { tenantId: tenant.id } });
-    const [documents, storage] = await Promise.all([
-      this.prisma.document.count({ where: { tenantId: tenant.id, deletedAt: null } }),
+    const users = await this.prisma.tenantMembership.count({
+      where: { tenantId: tenant.id },
+    });
+    const [documents, images, storage, imageStorage] = await Promise.all([
+      this.prisma.document.count({
+        where: { tenantId: tenant.id, deletedAt: null },
+      }),
+      this.prisma.imageAsset.count({ where: { tenantId: tenant.id } }),
       this.prisma.document.aggregate({
         where: { tenantId: tenant.id, deletedAt: null },
+        _sum: { fileSize: true },
+      }),
+      this.prisma.imageAsset.aggregate({
+        where: { tenantId: tenant.id },
         _sum: { fileSize: true },
       }),
     ]);
@@ -129,10 +167,14 @@ export class TenantsService {
       usage: {
         users,
         documents,
-        storageBytes: Number(storage._sum.fileSize ?? 0n),
+        images,
+        storageBytes: Number(
+          (storage._sum.fileSize ?? 0n) + (imageStorage._sum.fileSize ?? 0n),
+        ),
       },
       limits: settings.limits,
-      usageTracking: 'Document and storage usage are calculated from active organization documents.',
+      usageTracking:
+        'Document, image, and combined storage usage are calculated from active organization assets.',
     };
   }
 
@@ -153,7 +195,10 @@ export class TenantsService {
       .replace(/^-|-$/g, '')
       .slice(0, 80)
       .replace(/-$/g, '');
-    if (slug.length < 2) throw new BadRequestException('Tenant name cannot be converted to a valid slug');
+    if (slug.length < 2)
+      throw new BadRequestException(
+        'Tenant name cannot be converted to a valid slug',
+      );
     return slug;
   }
 
@@ -162,10 +207,16 @@ export class TenantsService {
   }
 
   private rethrowKnownError(error: unknown): never {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
       throw new ConflictException('A tenant with this slug already exists');
     }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
       throw new NotFoundException('Tenant not found');
     }
     throw error;

@@ -1,5 +1,5 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
   previewFeatures = ["postgresqlExtensions"]
 }
 
@@ -38,6 +38,57 @@ enum DocumentStatus {
   FAILED
 }
 
+enum ImageAssetStatus {
+  PENDING_PROCESSING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum ProductImageStatus {
+  PENDING_PROCESSING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ProductAiStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ProductEmbeddingType {
+  TEXT
+  IMAGE
+}
+
+enum ProductImportStatus {
+  UPLOADED
+  VALIDATING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIALLY_COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ProductImportItemStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
 enum DocumentPermissionPrincipalType {
   USER
   ROLE
@@ -65,36 +116,43 @@ enum MessageFeedback {
 }
 
 model Tenant {
-  id        String       @id @default(uuid()) @db.Uuid
-  name      String       @db.VarChar(120)
-  slug      String       @unique @db.VarChar(80)
-  status    TenantStatus @default(ACTIVE)
-  settings  Json         @default("{}") @db.JsonB
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
-  memberships TenantMembership[]
-  refreshTokens RefreshToken[]
-  invitations TenantInvitation[]
-  documents Document[]
-  conversations Conversation[]
+  id                String             @id @default(uuid()) @db.Uuid
+  name              String             @db.VarChar(120)
+  slug              String             @unique @db.VarChar(80)
+  status            TenantStatus       @default(ACTIVE)
+  settings          Json               @default("{}") @db.JsonB
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships       TenantMembership[]
+  refreshTokens     RefreshToken[]
+  invitations       TenantInvitation[]
+  documents         Document[]
+  imageAssets       ImageAsset[]
+  conversations     Conversation[]
+  products          Product[]
+  productImages     ProductImage[]
+  productEmbeddings ProductEmbedding[]
+  productImportJobs ProductImportJob[]
 
   @@map("tenants")
 }
 
 model User {
-  id           String       @id @default(uuid()) @db.Uuid
-  email        String       @unique @db.VarChar(254)
-  name         String       @db.VarChar(120)
-  passwordHash String       @map("password_hash") @db.VarChar(255)
-  status       UserStatus   @default(ACTIVE)
-  platformRole PlatformRole @default(USER) @map("platform_role")
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
-  memberships  TenantMembership[]
-  refreshTokens RefreshToken[]
+  id                 String             @id @default(uuid()) @db.Uuid
+  email              String             @unique @db.VarChar(254)
+  name               String             @db.VarChar(120)
+  passwordHash       String             @map("password_hash") @db.VarChar(255)
+  status             UserStatus         @default(ACTIVE)
+  platformRole       PlatformRole       @default(USER) @map("platform_role")
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  memberships        TenantMembership[]
+  refreshTokens      RefreshToken[]
   invitationsCreated TenantInvitation[] @relation("TenantInvitationCreator")
-  uploadedDocuments Document[] @relation("DocumentUploader")
-  conversations Conversation[]
+  uploadedDocuments  Document[]         @relation("DocumentUploader")
+  uploadedImages     ImageAsset[]       @relation("ImageUploader")
+  conversations      Conversation[]
+  productImportJobs  ProductImportJob[] @relation("ProductImportCreator")
 
   @@map("users")
 }
@@ -148,23 +206,23 @@ model TenantInvitation {
 }
 
 model Document {
-  id               String         @id @default(uuid()) @db.Uuid
-  tenantId         String         @map("tenant_id") @db.Uuid
-  uploadedById     String         @map("uploaded_by_id") @db.Uuid
-  title            String         @db.VarChar(200)
-  originalFilename String         @map("original_filename") @db.VarChar(255)
-  storageKey       String         @unique @map("storage_key") @db.VarChar(512)
-  mimeType         String         @map("mime_type") @db.VarChar(127)
-  fileSize         BigInt         @map("file_size")
-  checksum         String         @db.Char(64)
-  version          Int            @default(1)
-  status           DocumentStatus @default(PENDING_PROCESSING)
-  errorMessage     String?        @map("error_message") @db.Text
-  deletedAt        DateTime?      @map("deleted_at") @db.Timestamptz(6)
-  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant           Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  uploadedBy       User           @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  id               String               @id @default(uuid()) @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  uploadedById     String               @map("uploaded_by_id") @db.Uuid
+  title            String               @db.VarChar(200)
+  originalFilename String               @map("original_filename") @db.VarChar(255)
+  storageKey       String               @unique @map("storage_key") @db.VarChar(512)
+  mimeType         String               @map("mime_type") @db.VarChar(127)
+  fileSize         BigInt               @map("file_size")
+  checksum         String               @db.Char(64)
+  version          Int                  @default(1)
+  status           DocumentStatus       @default(PENDING_PROCESSING)
+  errorMessage     String?              @map("error_message") @db.Text
+  deletedAt        DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uploadedBy       User                 @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
   permissions      DocumentPermission[]
   chunks           DocumentChunk[]
 
@@ -191,25 +249,187 @@ model DocumentPermission {
 }
 
 model DocumentChunk {
-  id                     String                       @id @default(uuid()) @db.Uuid
-  tenantId               String                       @map("tenant_id") @db.Uuid
-  documentId             String                       @map("document_id") @db.Uuid
-  documentVersion        Int                          @map("document_version")
-  chunkIndex             Int                          @map("chunk_index")
-  content                String                       @db.Text
-  contentTsv             Unsupported("tsvector")?     @map("content_tsv")
+  id                     String                     @id @default(uuid()) @db.Uuid
+  tenantId               String                     @map("tenant_id") @db.Uuid
+  documentId             String                     @map("document_id") @db.Uuid
+  documentVersion        Int                        @map("document_version")
+  chunkIndex             Int                        @map("chunk_index")
+  content                String                     @db.Text
+  contentTsv             Unsupported("tsvector")?   @map("content_tsv")
   embedding              Unsupported("vector(768)")
-  embeddingModel         String                       @map("embedding_model") @db.VarChar(100)
-  embeddingDimensions    Int                          @map("embedding_dimensions")
-  embeddingConfigVersion Int                          @map("embedding_config_version")
-  metadata               Json                         @default("{}") @db.JsonB
-  createdAt              DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
-  document               Document                     @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade)
+  embeddingModel         String                     @map("embedding_model") @db.VarChar(100)
+  embeddingDimensions    Int                        @map("embedding_dimensions")
+  embeddingConfigVersion Int                        @map("embedding_config_version")
+  metadata               Json                       @default("{}") @db.JsonB
+  createdAt              DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  document               Document                   @relation(fields: [tenantId, documentId], references: [tenantId, id], onDelete: Cascade)
 
   @@unique([tenantId, documentId, documentVersion, chunkIndex])
   @@index([tenantId, documentId, documentVersion])
   @@index([tenantId, embeddingModel, embeddingConfigVersion])
   @@map("document_chunks")
+}
+
+model ImageAsset {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  uploadedById     String             @map("uploaded_by_id") @db.Uuid
+  title            String             @db.VarChar(200)
+  originalFilename String             @map("original_filename") @db.VarChar(255)
+  storageKey       String             @unique @map("storage_key") @db.VarChar(512)
+  mimeType         String             @map("mime_type") @db.VarChar(127)
+  fileSize         BigInt             @map("file_size")
+  checksum         String             @db.Char(64)
+  status           ImageAssetStatus   @default(PENDING_PROCESSING)
+  caption          String?            @db.Text
+  errorMessage     String?            @map("error_message") @db.Text
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uploadedBy       User               @relation("ImageUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  searchVector     ImageSearchVector?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, checksum])
+  @@index([tenantId, status, createdAt])
+  @@map("image_assets")
+}
+
+model ImageSearchVector {
+  id                     String                     @id @default(uuid()) @db.Uuid
+  tenantId               String                     @map("tenant_id") @db.Uuid
+  imageId                String                     @map("image_id") @db.Uuid
+  caption                String                     @db.Text
+  embedding              Unsupported("vector(768)")
+  embeddingModel         String                     @map("embedding_model") @db.VarChar(100)
+  embeddingDimensions    Int                        @map("embedding_dimensions")
+  embeddingConfigVersion Int                        @map("embedding_config_version")
+  createdAt              DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  image                  ImageAsset                 @relation(fields: [tenantId, imageId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, imageId])
+  @@index([tenantId, embeddingModel, embeddingConfigVersion], map: "image_search_vectors_tenant_model_version_idx")
+  @@map("image_search_vectors")
+}
+
+model Product {
+  id          String              @id @default(uuid()) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  sku         String              @db.VarChar(100)
+  name        String              @db.VarChar(200)
+  description String              @db.Text
+  category    String              @db.VarChar(120)
+  price       Decimal             @db.Decimal(12, 2)
+  currency    String              @db.Char(3)
+  attributes  Json                @default("{}") @db.JsonB
+  status      ProductStatus       @default(DRAFT)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  images      ProductImage[]
+  embeddings  ProductEmbedding[]
+  importItems ProductImportItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, category, status])
+  @@map("products")
+}
+
+model ProductImage {
+  id              String             @id @default(uuid()) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  productId       String             @map("product_id") @db.Uuid
+  imageUrl        String             @map("image_url") @db.Text
+  storageKey      String?            @map("storage_key") @db.VarChar(512)
+  sourceFilename  String?            @map("source_filename") @db.VarChar(255)
+  mimeType        String?            @map("mime_type") @db.VarChar(100)
+  caption         String?            @db.Text
+  captionStatus   ProductAiStatus    @default(PENDING) @map("caption_status")
+  captionError    String?            @map("caption_error") @db.Text
+  embeddingStatus ProductAiStatus    @default(PENDING) @map("embedding_status")
+  embeddingError  String?            @map("embedding_error") @db.Text
+  isPrimary       Boolean            @default(false) @map("is_primary")
+  status          ProductImageStatus @default(PENDING_PROCESSING)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product         Product            @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  embeddings      ProductEmbedding[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, productId, sourceFilename])
+  @@index([tenantId, productId, isPrimary])
+  @@map("product_images")
+}
+
+model ProductEmbedding {
+  id             String                     @id @default(uuid()) @db.Uuid
+  tenantId       String                     @map("tenant_id") @db.Uuid
+  productId      String                     @map("product_id") @db.Uuid
+  productImageId String?                    @map("product_image_id") @db.Uuid
+  embeddingType  ProductEmbeddingType       @map("embedding_type")
+  embedding      Unsupported("vector(768)")
+  modelName      String                     @map("model_name") @db.VarChar(100)
+  modelVersion   String                     @map("model_version") @db.VarChar(100)
+  configVersion  Int                        @default(1) @map("config_version")
+  dimensions     Int
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product        Product                    @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  productImage   ProductImage?              @relation(fields: [tenantId, productImageId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId, productId, embeddingType])
+  @@index([tenantId, modelName, modelVersion])
+  @@map("product_embeddings")
+}
+
+model ProductImportJob {
+  id             String              @id @default(uuid()) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  createdById    String              @map("created_by") @db.Uuid
+  status         ProductImportStatus @default(UPLOADED)
+  csvFilename    String              @map("csv_filename") @db.VarChar(255)
+  zipFilename    String              @map("zip_filename") @db.VarChar(255)
+  csvStorageKey  String              @map("csv_storage_key") @db.VarChar(512)
+  zipStorageKey  String              @map("zip_storage_key") @db.VarChar(512)
+  totalItems     Int                 @default(0) @map("total_items")
+  processedItems Int                 @default(0) @map("processed_items")
+  failedItems    Int                 @default(0) @map("failed_items")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  startedAt      DateTime?           @map("started_at") @db.Timestamptz(6)
+  completedAt    DateTime?           @map("completed_at") @db.Timestamptz(6)
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy      User                @relation("ProductImportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  items          ProductImportItem[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, createdAt])
+  @@map("product_import_jobs")
+}
+
+model ProductImportItem {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  tenantId            String                  @map("tenant_id") @db.Uuid
+  importJobId         String                  @map("import_job_id") @db.Uuid
+  rowNumber           Int                     @map("row_number")
+  sku                 String                  @db.VarChar(100)
+  rowData             Json                    @map("row_data") @db.JsonB
+  productId           String?                 @map("product_id") @db.Uuid
+  status              ProductImportItemStatus @default(PENDING)
+  errorMessage        String?                 @map("error_message") @db.Text
+  textEmbeddingStatus ProductAiStatus         @default(PENDING) @map("text_embedding_status")
+  textEmbeddingError  String?                 @map("text_embedding_error") @db.Text
+  retryAfter          DateTime?               @map("retry_after") @db.Timestamptz(6)
+  retryCount          Int                     @default(0) @map("retry_count")
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  job                 ProductImportJob        @relation(fields: [tenantId, importJobId], references: [tenantId, id], onDelete: Cascade)
+  product             Product?                @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, importJobId, rowNumber])
+  @@index([tenantId, importJobId, status, rowNumber])
+  @@map("product_import_items")
 }
 
 model OutboxEvent {
@@ -249,15 +469,15 @@ model Conversation {
 }
 
 model Message {
-  id             String       @id @default(uuid()) @db.Uuid
-  tenantId       String       @map("tenant_id") @db.Uuid
-  conversationId String       @map("conversation_id") @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  conversationId String            @map("conversation_id") @db.Uuid
   role           MessageRole
-  content        String       @db.Text
+  content        String            @db.Text
   feedback       MessageFeedback?
-  tokenUsage     Json?        @map("token_usage") @db.JsonB
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  conversation   Conversation @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
+  tokenUsage     Json?             @map("token_usage") @db.JsonB
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  conversation   Conversation      @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
   citations      MessageCitation[]
 
   @@unique([tenantId, id])

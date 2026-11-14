@@ -4,6 +4,8 @@ import type { AuthResponse } from './auth-client';
 import { authenticatedFetch } from './auth-client';
 import ChatApp from './chat-app';
 import DocumentsApp from './documents-app';
+import ProductImportsApp from './product-imports-app';
+import ProductVisualSearch from './product-visual-search';
 
 type Tenant = {
   id: string;
@@ -18,7 +20,12 @@ type Tenant = {
   createdAt: string;
 };
 type Usage = {
-  usage: { users: number; documents: number; storageBytes: number };
+  usage: {
+    users: number;
+    documents: number;
+    images: number;
+    storageBytes: number;
+  };
   limits: Tenant['settings']['limits'];
   usageTracking: string;
 };
@@ -53,9 +60,9 @@ async function api<T>(
 }
 
 export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
-  const [section, setSection] = useState<'organization' | 'documents' | 'chat'>(
-    'chat',
-  );
+  const [section, setSection] = useState<
+    'organization' | 'documents' | 'images' | 'imports' | 'chat'
+  >('chat');
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [name, setName] = useState('');
@@ -204,6 +211,28 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
           </button>
           <button
             type="button"
+            className={`rail-link ${section === 'images' ? 'active' : ''}`}
+            title="Product Search"
+            aria-current={section === 'images' ? 'page' : undefined}
+            onClick={() => setSection('images')}
+          >
+            <span aria-hidden="true">▧</span>
+            Product Search
+          </button>
+          {isAdmin && session.tenant && (
+            <button
+              type="button"
+              className={`rail-link ${section === 'imports' ? 'active' : ''}`}
+              title="Product Imports"
+              aria-current={section === 'imports' ? 'page' : undefined}
+              onClick={() => setSection('imports')}
+            >
+              <span aria-hidden="true">▦</span>
+              Product Imports
+            </button>
+          )}
+          <button
+            type="button"
             className={`rail-link ${section === 'organization' ? 'active' : ''}`}
             title="Organization"
             aria-current={section === 'organization' ? 'page' : undefined}
@@ -230,7 +259,13 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
         {section !== 'chat' && (
           <header className="topbar">
             <h1 className="topbar-title">
-              {section === 'documents' ? 'Knowledge Sources' : 'Organization'}
+              {section === 'documents'
+                ? 'Knowledge Sources'
+                : section === 'images'
+                  ? 'Product Search'
+                  : section === 'imports'
+                    ? 'Product Imports'
+                    : 'Organization'}
             </h1>
             <div className="topbar-account">
               {session.tenant?.name && <span>{session.tenant.name}</span>}
@@ -245,6 +280,16 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
             <ChatApp session={session} onAccessToken={onAccessToken} />
           ) : section === 'documents' ? (
             <DocumentsApp session={session} onAccessToken={onAccessToken} />
+          ) : section === 'images' ? (
+            <ProductVisualSearch
+              session={session}
+              onAccessToken={onAccessToken}
+            />
+          ) : section === 'imports' && isAdmin && session.tenant ? (
+            <ProductImportsApp
+              session={session}
+              onAccessToken={onAccessToken}
+            />
           ) : (
             <>
               <div className="heading-row">
@@ -415,6 +460,11 @@ export default function TenantApp({ session, onAccessToken, onLogout }: Props) {
                               {usage.usage.documents}
                               <small> / {usage.limits.maxDocuments}</small>
                             </strong>
+                          </div>
+                          <div>
+                            <span>Images</span>
+                            <strong>{usage.usage.images}</strong>
+                            <small>caption indexed</small>
                           </div>
                           <div>
                             <span>Storage</span>
